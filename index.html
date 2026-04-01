@@ -619,45 +619,91 @@
 </div>
 
 <script>
-  const cards = document.querySelectorAll('.stage-card');
-  const panels = document.querySelectorAll('.expanded-panel');
-  const closeBtns = document.querySelectorAll('.close-btn');
+  // Ordered list of all stage numbers
+  const STAGE_ORDER = [1, 2, 3, 4, 5, 6, 7];
 
-  function openPanel(stageNum) {
+  function closePanel(stageNum) {
+    const card = document.querySelector('.stage-card[data-stage="' + stageNum + '"]');
+    const panel = document.getElementById('panel-' + stageNum);
+    if (card) { card.classList.remove('active'); card.setAttribute('aria-expanded', 'false'); }
+    if (panel) { panel.classList.remove('visible'); }
+  }
+
+  function openPanel(stageNum, scroll) {
     const card = document.querySelector('.stage-card[data-stage="' + stageNum + '"]');
     const panel = document.getElementById('panel-' + stageNum);
     if (!card || !panel) return;
+
+    // Close all others first (accordion behaviour)
+    STAGE_ORDER.forEach(n => { if (n !== stageNum) closePanel(n); });
+
     const alreadyOpen = panel.classList.contains('visible');
-    cards.forEach(c => { c.classList.remove('active'); c.setAttribute('aria-expanded','false'); });
-    panels.forEach(p => p.classList.remove('visible'));
-    if (!alreadyOpen) {
-      card.classList.add('active');
-      card.setAttribute('aria-expanded', 'true');
-      panel.classList.add('visible');
-      setTimeout(() => { panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, 50);
+    if (alreadyOpen) {
+      // Clicking the open stage toggles it closed
+      closePanel(stageNum);
+      return;
+    }
+
+    card.classList.add('active');
+    card.setAttribute('aria-expanded', 'true');
+    panel.classList.add('visible');
+    if (scroll !== false) {
+      setTimeout(() => { panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, 60);
     }
   }
 
-  cards.forEach(card => { card.addEventListener('click', () => openPanel(card.dataset.stage)); });
+  // Manual click on a stage card
+  document.querySelectorAll('.stage-card').forEach(card => {
+    card.addEventListener('click', () => openPanel(parseInt(card.dataset.stage), true));
+  });
 
-  closeBtns.forEach(btn => {
+  // Close buttons (collapse current panel, no auto-advance)
+  document.querySelectorAll('.close-btn').forEach(btn => {
     btn.addEventListener('click', e => {
       e.stopPropagation();
-      const n = btn.dataset.close;
-      document.querySelector('.stage-card[data-stage="' + n + '"]').classList.remove('active');
-      document.querySelector('.stage-card[data-stage="' + n + '"]').setAttribute('aria-expanded','false');
-      document.getElementById('panel-' + n).classList.remove('visible');
+      closePanel(parseInt(btn.dataset.close));
     });
   });
 
-  // Checkbox toggle
+  // Check if all boxes in a panel are checked → auto-advance to next stage
+  function checkPanelComplete(panelEl) {
+    const all  = panelEl.querySelectorAll('.check-box');
+    const done = panelEl.querySelectorAll('li.checked .check-box');
+    return all.length > 0 && done.length === all.length;
+  }
+
+  function advanceIfComplete(panelEl) {
+    if (!checkPanelComplete(panelEl)) return;
+
+    // Find which stage this panel belongs to
+    const stageNum = parseInt(panelEl.id.replace('panel-', ''));
+    const idx = STAGE_ORDER.indexOf(stageNum);
+    if (idx === -1) return;
+
+    const nextStage = STAGE_ORDER[idx + 1];
+    if (!nextStage) return; // last stage, nothing to advance to
+
+    // Small delay so the user sees the last checkbox tick before advancing
+    setTimeout(() => {
+      openPanel(nextStage, true);
+    }, 420);
+  }
+
+  // Checkbox toggle + auto-advance trigger
   document.querySelectorAll('.check-box').forEach(box => {
     box.addEventListener('click', e => {
       e.stopPropagation();
       const li = box.closest('li');
       li.classList.toggle('checked');
+
+      // After toggling, check if the whole panel is now complete
+      const panel = box.closest('.expanded-panel');
+      if (panel) advanceIfComplete(panel);
     });
   });
+
+  // Open Stage 1 by default on load
+  openPanel(1, false);
 </script>
 </body>
 </html>
