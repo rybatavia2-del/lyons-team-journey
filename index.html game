@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Eric's Bourbon Pursuit</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #1a1a2e; display: flex; align-items: center; justify-content: center; min-height: 100vh; font-family: sans-serif; }
+  canvas { display: block; border-radius: 12px; cursor: pointer; max-width: 100vw; max-height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="gameCanvas" width="480" height="640"></canvas>
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+const W = canvas.width, H = canvas.height;
+const PIPE_W = 60, GAP = 160, PIPE_SPEED = 2.5, GRAVITY = 0.45, JUMP = -8;
+const SCROLL_SPEED = 1.5;
+
+let state = 'title';
+let bird, pipes, bottles, score, hiScore, frame, groundX, pipeTimer, deadTimer, particles;
+
+hiScore = 0;
+
+function reset() {
+  bird = { x: 100, y: H/2, vy: 0, dead: false };
+  pipes = [];
+  bottles = [];
+  score = 0;
+  frame = 0;
+  groundX = 0;
+  pipeTimer = 60;
+  deadTimer = 0;
+  particles = [];
+}
+reset();
+
+function spawnPipe() {
+  const topH = 80 + Math.random() * (H - 200 - GAP);
+  pipes.push({ x: W + PIPE_W, topH, passed: false });
+  if (Math.random() > 0.4) {
+    bottles.push({ x: W + PIPE_W + PIPE_W/2, y: topH + GAP/2, collected: false });
+  }
+}
+
+function drawSky() {
+  ctx.fillStyle = '#87CEEB';
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(255,255,255,0.6)';
+  [[60,80,90,30],[200,50,120,20],[350,90,80,25]].forEach(([x,y,w,h]) => {
+    ctx.beginPath();
+    ctx.ellipse(((x + frame * 0.2) % (W + 200)) - 100, y, w, h, 0, 0, Math.PI*2);
+    ctx.fill();
+  });
+}
+
+function drawGround() {
+  ctx.fillStyle = '#8B6914';
+  ctx.fillRect(0, H-40, W, 40);
+  ctx.fillStyle = '#5D8A1C';
+  ctx.fillRect(0, H-45, W, 10);
+  for (let i = 0; i < 7; i++) {
+    let tx = (groundX + i * 90) % W;
+    ctx.fillStyle = '#4A7015';
+    ctx.fillRect(tx - 10, H-48, 60, 6);
+  }
+}
+
+function drawPipe(p) {
+  const grad = ctx.createLinearGradient(p.x, 0, p.x + PIPE_W, 0);
+  grad.addColorStop(0, '#5D8A1C');
+  grad.addColorStop(0.4, '#7AB526');
+  grad.addColorStop(1, '#3A6010');
+  ctx.fillStyle = grad;
+  ctx.fillRect(p.x, 0, PIPE_W, p.topH);
+  ctx.fillRect(p.x, p.topH + GAP, PIPE_W, H - p.topH - GAP - 40);
+  ctx.fillStyle = '#3A6010';
+  ctx.fillRect(p.x - 5, p.topH - 20, PIPE_W + 10, 20);
+  ctx.fillRect(p.x - 5, p.topH + GAP, PIPE_W + 10, 20);
+  ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(p.x+8, 0); ctx.lineTo(p.x+8, p.topH); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(p.x+8, p.topH+GAP); ctx.lineTo(p.x+8, H-40); ctx.stroke();
+}
+
+function drawBottle(b) {
+  if (b.collected) return;
+  const x = b.x, y = b.y;
+  ctx.save();
+  ctx.translate(x, y);
+  const bob = Math.sin(frame * 0.08) * 3;
+  ctx.translate(0, bob);
+  ctx.fillStyle = '#8B4513';
+  ctx.fillRect(-6, -16, 12, 22);
+  ctx.beginPath();
+  ctx.moveTo(-6,-16); ctx.lineTo(-4,-26); ctx.lineTo(4,-26); ctx.lineTo(6,-16);
+  ctx.fill();
+  ctx.fillStyle = '#5C2D0A';
+  ctx.fillRect(-3, -24, 6, 4);
+  ctx.fillStyle = '#C0924A';
+  ctx.fillRect(-5, -10, 10, 8);
+  ctx.fillStyle = 'rgba(255,200,100,0.3)';
+  ctx.fillRect(-3, -14, 4, 18);
+  ctx.fillStyle = '#FFD700';
+  ctx.beginPath(); ctx.arc(0, -5, 3, 0, Math.PI*2); ctx.fill();
+  ctx.restore();
+}
+
+function drawStickFigure(b) {
+  const x = b.x, y = b.y;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(Math.min(Math.max(b.vy * 0.05, -0.5), 0.8));
+
+  const alive = !b.dead;
+  ctx.strokeStyle = alive ? '#222' : '#555';
+  ctx.lineWidth = 2.5;
+  ctx.lineCap = 'round';
+
+  ctx.beginPath(); ctx.arc(0, -18, 8, 0, Math.PI*2);
+  ctx.fillStyle = '#FFDAB9'; ctx.fill(); ctx.stroke();
+
+  ctx.beginPath(); ctx.moveTo(0,-10); ctx.lineTo(0,14); ctx.stroke();
+
+  const flapAng = alive ? Math.sin(frame*0.25)*0.7 : 0.5;
+  ctx.beginPath();
+  ctx.moveTo(0, -2);
+  ctx.lineTo(-14, -2 + Math.sin(flapAng)*8);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(0, -2);
+  ctx.lineTo(14, -2 - Math.sin(flapAng)*8);
+  ctx.stroke();
+
+  const legSwing = alive ? Math.sin(frame*0.15)*0.4 : 0;
+  ctx.beginPath(); ctx.moveTo(0,14); ctx.lineTo(-10, 26 + Math.sin(legSwing)*4); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0,14); ctx.lineTo(10, 26 - Math.sin(legSwing)*4); ctx.stroke();
+
+  if (!alive) {
+    ctx.fillStyle = '#222';
+    ctx.font = '10px sans-serif';
+    ctx.fillText('x x', -8, -22);
+  } else {
+    ctx.fillStyle = '#222';
+    ctx.beginPath(); ctx.arc(-3,-20,1.5,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(3,-20,1.5,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(0,-15,3,0,Math.PI); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawTitle() {
+  drawSky();
+  drawGround();
+  drawStickFigure({x:W/2, y:H/2+30, vy:0, dead:false});
+
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.beginPath();
+  ctx.roundRect(W/2-190, 70, 380, 230, 14);
+  ctx.fill();
+
+  ctx.fillStyle = '#FFD700';
+  ctx.font = 'bold 30px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText("Eric's Bourbon Pursuit", W/2, 135);
+
+  ctx.fillStyle = '#fff';
+  ctx.font = '18px sans-serif';
+  ctx.fillText('Collect bourbon bottles', W/2, 175);
+  ctx.fillText('Dodge the pipes', W/2, 205);
+
+  if (hiScore > 0) {
+    ctx.fillStyle = '#FFD700';
+    ctx.font = '16px sans-serif';
+    ctx.fillText('Best: ' + hiScore, W/2, 240);
+  }
+
+  ctx.fillStyle = '#FFD700';
+  ctx.font = 'bold 20px sans-serif';
+  const pulse = 0.8 + 0.2 * Math.sin(frame * 0.08);
+  ctx.globalAlpha = pulse;
+  ctx.fillText('Click / Tap / Space to play', W/2, 280);
+  ctx.globalAlpha = 1;
+  ctx.textAlign = 'left';
+}
+
+function drawDead() {
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.beginPath();
+  ctx.roundRect(W/2-150, H/2-110, 300, 210, 14);
+  ctx.fill();
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#FF6B6B';
+  ctx.font = 'bold 28px sans-serif';
+  ctx.fillText('Bottoms Up!', W/2, H/2-65);
+
+  ctx.fillStyle = '#fff';
+  ctx.font = '22px sans-serif';
+  ctx.fillText('Score: ' + score, W/2, H/2-25);
+  ctx.fillStyle = '#FFD700';
+  ctx.fillText('Best: ' + hiScore, W/2, H/2+10);
+
+  ctx.fillStyle = '#fff';
+  ctx.font = '16px sans-serif';
+  const pulse = 0.8 + 0.2 * Math.sin(frame * 0.1);
+  ctx.globalAlpha = pulse;
+  ctx.fillText('Click / Tap to play again', W/2, H/2+55);
+  ctx.globalAlpha = 1;
+  ctx.textAlign = 'left';
+}
+
+function drawHUD() {
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.beginPath();
+  ctx.roundRect(10, 10, 95, 36, 8);
+  ctx.fill();
+  ctx.fillStyle = '#FFD700';
+  ctx.font = '12px sans-serif';
+  ctx.fillText('SCORE', 15, 28);
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 20px sans-serif';
+  ctx.fillText(score, 70, 37);
+
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.beginPath();
+  ctx.roundRect(W-115, 10, 105, 36, 8);
+  ctx.fill();
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#FFD700';
+  ctx.font = '12px sans-serif';
+  ctx.fillText('BEST', W-15, 28);
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 20px sans-serif';
+  ctx.fillText(hiScore, W-15, 37);
+  ctx.textAlign = 'left';
+}
+
+function spawnParticles(x, y) {
+  for (let i = 0; i < 10; i++) {
+    particles.push({
+      x, y,
+      vx: (Math.random()-0.5)*6,
+      vy: (Math.random()-0.9)*7,
+      life: 1,
+      color: Math.random() > 0.5 ? '#FFD700' : '#C0924A'
+    });
+  }
+}
+
+function loop() {
+  frame++;
+  groundX = (groundX - SCROLL_SPEED + W) % W;
+
+  if (state === 'title') {
+    drawTitle();
+    requestAnimationFrame(loop);
+    return;
+  }
+
+  drawSky();
+
+  if (!bird.dead) {
+    bird.vy += GRAVITY;
+    bird.y += bird.vy;
+
+    pipeTimer++;
+    if (pipeTimer > 90) { spawnPipe(); pipeTimer = 0; }
+
+    for (let p of pipes) {
+      p.x -= PIPE_SPEED;
+      if (!p.passed && p.x + PIPE_W < bird.x) { p.passed = true; score++; }
+      if (bird.x+10 > p.x && bird.x-10 < p.x+PIPE_W) {
+        if (bird.y-22 < p.topH || bird.y+14 > p.topH+GAP) {
+          bird.dead = true;
+          if (score > hiScore) hiScore = score;
+        }
+      }
+    }
+
+    for (let b of bottles) {
+      b.x -= PIPE_SPEED;
+      if (!b.collected) {
+        const dx = bird.x - b.x, dy = bird.y - b.y;
+        if (Math.sqrt(dx*dx+dy*dy) < 22) {
+          b.collected = true;
+          score++;
+          spawnParticles(b.x, b.y);
+        }
+      }
+    }
+
+    if (bird.y > H - 45) {
+      bird.y = H - 45;
+      bird.dead = true;
+      if (score > hiScore) hiScore = score;
+    }
+    if (bird.y < 0) { bird.y = 0; bird.vy = 2; }
+
+    pipes = pipes.filter(p => p.x > -PIPE_W - 20);
+    bottles = bottles.filter(b => b.x > -40);
+  } else {
+    deadTimer++;
+  }
+
+  pipes.forEach(drawPipe);
+  bottles.forEach(drawBottle);
+
+  particles = particles.filter(p => p.life > 0);
+  for (let p of particles) {
+    p.x += p.vx; p.y += p.vy; p.vy += 0.2; p.life -= 0.04;
+    ctx.globalAlpha = p.life;
+    ctx.fillStyle = p.color;
+    ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, Math.PI*2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  drawGround();
+  drawStickFigure(bird);
+  drawHUD();
+
+  if (bird.dead) {
+    if (deadTimer > 30) drawDead();
+    if (deadTimer > 150) state = 'dead';
+  }
+
+  requestAnimationFrame(loop);
+}
+
+function jump() {
+  if (state === 'title') {
+    state = 'playing';
+    reset();
+    return;
+  }
+  if (state === 'dead') {
+    state = 'playing';
+    reset();
+    return;
+  }
+  if (state === 'playing' && !bird.dead) {
+    bird.vy = JUMP;
+  }
+}
+
+canvas.addEventListener('click', jump);
+canvas.addEventListener('touchstart', e => { e.preventDefault(); jump(); }, { passive: false });
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space' || e.code === 'ArrowUp') { e.preventDefault(); jump(); }
+});
+
+loop();
+</script>
+</body>
+</html>
